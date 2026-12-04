@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (in development)
+## 0.9.0
 
 - Alternative include syntax `file.yml: !extends` (setting `yamlSchema.includeSyntax`: `keyword`, `fileKey`
   or `both`): the file name is the key, so a mapping can hold several includes, in any order; entries apply
