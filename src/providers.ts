@@ -16,7 +16,7 @@ import {
     anchorAt,
     anchorMarkdown,
 } from './core/assist';
-import { findIncludeSites, includeTag } from './core/effective';
+import { allowsSyntax, findIncludeSites, includeTag } from './core/effective';
 import { META_FILE } from './core/meta';
 import { fileKey, isSchemeFile, isYamlFile } from './core/paths';
 import { SchemaNode, deref, expand, likelyTypes } from './core/scheme';
@@ -74,7 +74,7 @@ function includeSites(manager: Manager, doc: vscode.TextDocument) {
     if (!parsed) {
         return [];
     }
-    return findIncludeSites(parsed.yaml, doc.uri.fsPath, manager.extendKeyword, (f) => manager.engine.exists(f));
+    return findIncludeSites(parsed.yaml, doc.uri.fsPath, manager.extendKeyword, (f) => manager.engine.exists(f), manager.includeSyntax);
 }
 
 /** Schema node at a key position: from validation annotations, or by walking the key path. */
@@ -181,16 +181,23 @@ export class CompletionProvider implements vscode.CompletionItemProvider {
             }
         } else {
             const n = ctx.path.length;
-            if (ctx.dashes > 0 && ctx.path[n - 1] === ITEM && ctx.path[n - 2] === keyword && (!scheme || n === 2)) {
+            const syntax = this.manager.includeSyntax;
+            const keywordForm = !scheme && allowsSyntax(syntax, 'keyword');
+            if (keywordForm && ctx.dashes > 0 && ctx.path[n - 1] === ITEM && ctx.path[n - 2] === keyword) {
                 // item of an `extends:` list
                 return this.fileCompletions(file, ctx.prefix, pos);
             }
             const nodes = info ? walk(info.root, ctx.path) : [];
-            entries = keyCompletions(nodes, ctx.siblings, env, !scheme || ctx.path.length === 0 ? keyword : undefined);
+            entries = keyCompletions(nodes, ctx.siblings, env, keywordForm ? keyword : undefined);
             // list of scalars: offer values for the item
             if (ctx.dashes > 0 && ctx.path[ctx.path.length - 1] === ITEM) {
                 const scalarItems = nodes.filter((n) => expand(n).some((a) => !likelyTypes(a).includes('object')));
                 entries.push(...valueCompletions(scalarItems));
+            }
+            if (!scheme && allowsSyntax(syntax, 'fileKey')) {
+                // `file.yml: !extends` includes: YAML files as keys (after the scheme's keys)
+                const files = this.fileCompletions(file, ctx.prefix, pos, false, '', `: ${tag}`, '5', ctx.siblings);
+                return [...entries.map((e) => this.toItem(e, range, lead)), ...files];
             }
         }
         return entries.map((e) => this.toItem(e, range, lead));
@@ -216,7 +223,16 @@ export class CompletionProvider implements vscode.CompletionItemProvider {
     }
 
     /** Paths of YAML files (or scheme files for a `# schema:` declaration) relative to `file`. */
-    private fileCompletions(file: string, typed: string, pos: vscode.Position, schemes = false, lead = ''): vscode.CompletionItem[] {
+    private fileCompletions(
+        file: string,
+        typed: string,
+        pos: vscode.Position,
+        schemes = false,
+        lead = '',
+        suffix = '',
+        sortPrefix = '',
+        skip: Set<string> = new Set(),
+    ): vscode.CompletionItem[] {
         const quote = typed.match(/^["']/)?.[0] ?? '';
         const p = typed.slice(quote.length);
         const slash = p.lastIndexOf('/');
@@ -242,15 +258,15 @@ export class CompletionProvider implements vscode.CompletionItemProvider {
                 it.range = range;
                 it.insertText = `${lead}${e.name}/`;
                 it.filterText = `${e.name}/`;
-                it.sortText = `1_${e.name}`;
+                it.sortText = `${sortPrefix}1_${e.name}`;
                 it.command = { command: 'editor.action.triggerSuggest', title: 'Suggest' };
                 items.push(it);
-            } else if (isYamlFile(e.name) && isSchemeFile(e.name) === schemes && fileKey(full) !== self) {
+            } else if (isYamlFile(e.name) && isSchemeFile(e.name) === schemes && fileKey(full) !== self && !skip.has(dirPart + e.name)) {
                 const it = new vscode.CompletionItem(e.name, vscode.CompletionItemKind.File);
                 it.range = range;
-                it.insertText = lead + e.name;
+                it.insertText = lead + e.name + suffix;
                 it.filterText = e.name;
-                it.sortText = `0_${e.name}`;
+                it.sortText = `${sortPrefix}0_${e.name}`;
                 if (!schemes) {
                     const scheme = this.manager.engine.findScheme(full);
                     it.detail = scheme && this.manager.engine.exists(scheme) ? `validated by ${path.basename(scheme)}` : 'no own schema';

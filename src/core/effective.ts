@@ -89,12 +89,31 @@ export function includeTag(keyword: string): string {
     return `!${keyword}`;
 }
 
+/**
+ * How includes that merge a file into a mapping are written:
+ * `keyword`: `extends: file.yml` / `extends: [a.yml, b.yml]`;
+ * `fileKey`: `file.yml: !extends` (several per mapping, applied in their order);
+ * `both`. The value form `key: !extends file.yml` works with every setting.
+ */
+export type IncludeSyntax = 'keyword' | 'fileKey' | 'both';
+
+export function allowsSyntax(syntax: IncludeSyntax, form: 'keyword' | 'fileKey'): boolean {
+    return syntax === 'both' || syntax === form;
+}
+
+/** `file.yml: !extends`: the key is the path, the value is empty and carries the include tag. */
+export function isFileKeyInclude(pair: { key: YScalar; value: YNode }, tag: string): boolean {
+    const v = pair.value;
+    return v.kind === 'scalar' && (v.value === null || v.value === '') && v.tag === tag && typeof pair.key.value === 'string' && pair.key.value.trim() !== '';
+}
+
 /** Finds include sites in a single parsed document (no recursion), used for links and hover. */
 export function findIncludeSites(
     doc: YDocument,
     file: string,
     keyword: string,
     exists: (f: string) => boolean,
+    syntax: IncludeSyntax = 'keyword',
 ): { start: number; end: number; raw: string; target: string; keyStart?: number }[] {
     const out: { start: number; end: number; raw: string; target: string; keyStart?: number }[] = [];
     if (isSchemeFile(file)) {
@@ -125,7 +144,9 @@ export function findIncludeSites(
         }
         if (n.kind === 'map') {
             for (const p of n.pairs) {
-                if (p.key.value === keyword && p.key.style === 'plain') {
+                if (allowsSyntax(syntax, 'fileKey') && isFileKeyInclude(p, includeTag(keyword))) {
+                    addPaths(p.key, p.key.start);
+                } else if (p.key.value === keyword && p.key.style === 'plain' && allowsSyntax(syntax, 'keyword')) {
                     addPaths(p.value, p.key.start);
                 } else {
                     walk(p.value);
@@ -157,6 +178,7 @@ export class Resolver {
         private readonly report: ReportFn,
         /** Report anchors (`&name`) that no alias uses. */
         private readonly unusedAnchors = false,
+        private readonly syntax: IncludeSyntax = 'keyword',
     ) {}
 
     buildFile(file: string, stack: string[] = [], via: IncludeStep[] = []): ENode | undefined {
@@ -214,11 +236,18 @@ export class Resolver {
                 via,
             };
         }
-        const locals: EEntry[] = [];
+        // `extends:` includes and merge keys are applied first; local keys and
+        // `file.yml: !extends` includes follow in the order they are written
         const bases: EMap[] = [];
+        const steps: ({ local: EEntry } | { maps: EMap[] })[] = [];
+        const tag = includeTag(this.keyword);
         for (const pair of node.pairs) {
             const key = pair.key.value === null ? '' : String(pair.key.value);
-            if (key === this.keyword && pair.key.style === 'plain' && !scheme) {
+            if (!scheme && allowsSyntax(this.syntax, 'fileKey') && isFileKeyInclude(pair, tag)) {
+                steps.push({ maps: this.includeMaps(pair.key, pair.key, file, stack, via) });
+                continue;
+            }
+            if (key === this.keyword && pair.key.style === 'plain' && !scheme && allowsSyntax(this.syntax, 'keyword')) {
                 bases.push(...this.includeMaps(pair.value, pair.key, file, stack, via));
                 continue;
             }
@@ -234,12 +263,14 @@ export class Resolver {
                 }
                 continue;
             }
-            locals.push({
-                key,
-                file,
-                start: pair.key.start,
-                end: pair.key.end,
-                value: this.conv(pair.value, file, stack, via, false, depth),
+            steps.push({
+                local: {
+                    key,
+                    file,
+                    start: pair.key.start,
+                    end: pair.key.end,
+                    value: this.conv(pair.value, file, stack, via, false, depth),
+                },
             });
         }
         let entries: EEntry[] = [];
@@ -248,7 +279,16 @@ export class Resolver {
             entries = mergeEntries(entries, b.entries);
             mounted.push(...(b.mounted ?? []));
         }
-        entries = mergeEntries(entries, locals);
+        for (const step of steps) {
+            if ('local' in step) {
+                entries = mergeEntries(entries, [step.local]);
+            } else {
+                for (const m of step.maps) {
+                    entries = mergeEntries(entries, m.entries);
+                    mounted.push(...(m.mounted ?? []));
+                }
+            }
+        }
         return {
             kind: 'map',
             entries,
@@ -303,7 +343,7 @@ export class Resolver {
     /** `!extends path` (value replaced by the file content) or `!extends [a, b]` (merged mappings). */
     private includeValue(node: YNode, file: string, stack: string[], via: IncludeStep[]): ENode {
         const empty: EScalar = { kind: 'scalar', value: null, type: 'null', file, start: node.start, end: node.end, via };
-        if (node.kind === 'scalar' && typeof node.value === 'string') {
+        if (node.kind === 'scalar' && typeof node.value === 'string' && node.value.trim() !== '') {
             return this.include(node, file, stack, via) ?? empty;
         }
         if (node.kind === 'seq') {
@@ -316,7 +356,11 @@ export class Resolver {
             }
             return { kind: 'map', entries, file, start: node.start, end: node.end, via, mounted };
         }
-        this.report(file, node.start, node.end, 'error', 'include', `'${includeTag(this.keyword)}' expects a file path or a list of file paths`);
+        const hint =
+            node.kind === 'scalar' && (node.value === null || node.value === '') && !allowsSyntax(this.syntax, 'fileKey')
+                ? ` (for 'file.yml: ${includeTag(this.keyword)}' set yamlSchema.includeSyntax to 'fileKey' or 'both')`
+                : '';
+        this.report(file, node.start, node.end, 'error', 'include', `'${includeTag(this.keyword)}' expects a file path or a list of file paths${hint}`);
         return empty;
     }
 

@@ -137,6 +137,28 @@ mode: production
 - The keyword can be changed with `yamlSchema.extendKeyword`; the tag is always
   `!` followed by the keyword.
 
+### File names as keys (`yamlSchema.includeSyntax`)
+
+With `"yamlSchema.includeSyntax": "fileKey"` (or `"both"`) an include is written
+with the file name as the key and an empty, tagged value:
+
+```yaml
+name: demo
+base.yml: !extends        # merged here
+port: 8080                # overrides base.yml
+local.yml: !extends       # overrides everything above
+```
+
+- A mapping can hold several such includes, in any order and between other keys.
+- Entries apply from top to bottom: a later include or key overrides earlier ones
+  (with `extends:` the included files always come first and local keys win).
+- With `fileKey` alone, `extends` is an ordinary key; `both` allows both forms.
+- Completion offers the YAML files of the folder as keys; the file name is a link
+  with a hover, like other includes.
+- For the Red Hat YAML extension, allow the keys in the schema, e.g.
+  `patternProperties: {"\\.ya?ml$": {type: "null"}}`, and add `!extends scalar` to
+  `yaml.customTags`.
+
 ### How included files are validated
 
 1. An included file that has **its own schema** (`db.yml` + `db.schema.yml`, or
@@ -303,6 +325,7 @@ are still used.
 | Setting | Default | |
 |---|---|---|
 | `yamlSchema.extendKeyword` | `extends` | Include keyword; the tag form uses the same word (`!extends`) |
+| `yamlSchema.includeSyntax` | `keyword` | `keyword`: `extends: file.yml`; `fileKey`: `file.yml: !extends`; `both` |
 | `yamlSchema.schemaInfix` | `schema` | Schema files are named `name.<infix>.yml` |
 | `yamlSchema.unknownKeySeverity` | `warning` | Severity of keys forbidden by `additionalProperties: false` (`ignore` to disable) |
 | `yamlSchema.includeSummary` | `true` | Summary diagnostic on `extends` lines |
