@@ -3,6 +3,9 @@ import * as assert from 'node:assert/strict';
 import { fileKey, setSchemeInfix } from '../core/paths';
 import { DEFAULT_OPTIONS, Engine } from '../core/engine';
 import { META_FILE } from '../core/meta';
+import * as path from 'path';
+import { findIncludeSites } from '../core/effective';
+import { parseYaml } from '../core/yaml';
 import { MemHost, p, run, summary } from './helpers';
 
 const SCHEME = `
@@ -543,4 +546,45 @@ test('$ref next to other keywords: applied since 2019-09, only annotating in dra
     assert.deepEqual(summary(modern.problems), ["a.yml:1 error 'n' must be at least 10, found 5"]);
     const legacy = run({ 'a.schema.yml': '$schema: "http://json-schema.org/draft-07/schema#"\n' + body.replace(/\$defs/g, 'definitions'), 'a.yml': 'n: 5\n' }, 'a.yml');
     assert.deepEqual(summary(legacy.problems), []);
+});
+
+test('fileKey syntax: several includes as keys, applied in their order', () => {
+    const files = {
+        'app.schema.yml': 'properties:\n  a: {type: integer}\n  b: {type: integer}\n  c: {type: integer}\nadditionalProperties: false\n',
+        'app.yml': 'a: 1\nbase.yml: !extends\nb: 2\nmore.yml: !extends\n',
+        'base.yml': 'a: 10\nb: 10\nc: 10\n',
+        'more.yml': 'c: oops\n',
+    };
+    const r = run(files, 'app.yml', { includeSyntax: 'fileKey' });
+    // a: base.yml (below `a: 1`) wins; b: the local key below base.yml wins; c: more.yml wins
+    assert.deepEqual(summary(r.problems), [
+        "more.yml:1 error 'c' must be integer, found string 'oops'",
+        "app.yml:4 error Included file 'more.yml' has 1 error",
+    ]);
+    const ok = run({ ...files, 'more.yml': 'c: 3\n' }, 'app.yml', { includeSyntax: 'fileKey' });
+    assert.deepEqual(summary(ok.problems), []);
+    for (const f of ['base.yml', 'more.yml']) {
+        assert.ok(ok.deps.has(fileKey(p(f))), f);
+    }
+});
+
+test('fileKey syntax only where enabled; extends is an ordinary key then', () => {
+    const files = { 'a.schema.yml': 'properties:\n  x: {type: integer}\nadditionalProperties: false\n', 'a.yml': 'part.yml: !extends\n', 'part.yml': 'x: 1\n' };
+    const keyword = run(files, 'a.yml');
+    assert.deepEqual(summary(keyword.problems), [
+        "a.yml:1 warning Unknown key 'part.yml'. Allowed keys: x",
+        "a.yml:1 error '!extends' expects a file path or a list of file paths (for 'file.yml: !extends' set yamlSchema.includeSyntax to 'fileKey' or 'both')",
+    ]);
+    assert.deepEqual(summary(run(files, 'a.yml', { includeSyntax: 'both' }).problems), []);
+    const onlyFileKey = run({ ...files, 'a.yml': 'extends: part.yml\n' }, 'a.yml', { includeSyntax: 'fileKey' });
+    assert.deepEqual(summary(onlyFileKey.problems), ["a.yml:1 warning Unknown key 'extends'. Allowed keys: x"]);
+});
+
+test('fileKey include sites for links and hover', () => {
+    const text = 'a: 1\nbase.yml: !extends\nkey: !extends other.yml\n';
+    const sites = findIncludeSites(parseYaml(text), p('a.yml'), 'extends', () => true, 'fileKey');
+    assert.deepEqual(sites.map((s) => [text.slice(s.start, s.end), path.basename(s.target)]), [
+        ['base.yml', 'base.yml'],
+        ['other.yml', 'other.yml'],
+    ]);
 });

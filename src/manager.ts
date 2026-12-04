@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { IncludeSyntax } from './core/effective';
 import { Annotation } from './core/validator';
 import { DEFAULT_OPTIONS, Engine, EngineOptions, RootResult, dedupe } from './core/engine';
 import { META_FILE } from './core/meta';
@@ -41,6 +42,7 @@ export function readOptions(): EngineOptions & { debounceMs: number; exclude: st
         unknownKeySeverity: get('unknownKeySeverity', DEFAULT_OPTIONS.unknownKeySeverity),
         includeSummary: get('includeSummary', DEFAULT_OPTIONS.includeSummary),
         unusedAnchors: get('unusedAnchors', DEFAULT_OPTIONS.unusedAnchors),
+        includeSyntax: get('includeSyntax', DEFAULT_OPTIONS.includeSyntax),
         debounceMs: get('debounceMs', 250),
         exclude: get('exclude', '**/{node_modules,.git}/**'),
     };
@@ -416,6 +418,10 @@ export class Manager implements vscode.Disposable {
 
     get extendKeyword(): string {
         return this.options.extendKeyword;
+    }
+
+    get includeSyntax(): IncludeSyntax {
+        return this.options.includeSyntax;
     }
 }
 

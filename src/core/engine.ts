@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { DocProvider, ParsedFile, Resolver } from './effective';
+import { DocProvider, IncludeSyntax, ParsedFile, Resolver } from './effective';
 import { LineIndex } from './lineIndex';
 import { META_FILE, META_TEXT } from './meta';
 import { DEFAULT_SCHEME_INFIX, fileKey, isSchemeFile, resolveIncludePath, schemeCandidates, schemeDeclaration, schemeInfix, setSchemeInfix } from './paths';
@@ -16,6 +16,8 @@ export interface EngineOptions {
     includeSummary: boolean;
     /** Grey out anchors (`&name`) that are never used by an alias. */
     unusedAnchors: boolean;
+    /** How includes that merge a file into a mapping are written. */
+    includeSyntax: IncludeSyntax;
 }
 
 export const DEFAULT_OPTIONS: EngineOptions = {
@@ -24,6 +26,7 @@ export const DEFAULT_OPTIONS: EngineOptions = {
     unknownKeySeverity: 'warning',
     includeSummary: true,
     unusedAnchors: true,
+    includeSyntax: 'keyword',
 };
 
 export interface FileAnnotations {
@@ -228,6 +231,7 @@ class Run {
             options.extendKeyword,
             (f, s, e, sev, kind, msg, rel) => sink.add(f, s, e, sev, kind, msg, rel),
             options.unusedAnchors,
+            options.includeSyntax,
         );
         const eroot = resolver.buildFile(file);
         resolver.files.forEach((f) => res.deps.add(f));

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0
+
+- Alternative include syntax `file.yml: !extends` (setting `yamlSchema.includeSyntax`: `keyword`, `fileKey`
+  or `both`): the file name is the key, so a mapping can hold several includes, in any order; entries apply
+  from top to bottom. Completion offers YAML files as keys; links and hover work on the file key.
+
+## 0.8.0
+
+- `yamlSchema.highlightChildren`: entries below configured keys (mapping keys or list items) get a colour of their own, e.g. `{"signals": "#e5a00d"}`.
+
 ## 0.7.0
 
 - Consistent naming: the extension is now **YAML Schema Validator** (`kaiberggold.yaml-schema-validator`).
